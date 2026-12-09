@@ -1,7 +1,7 @@
 /* 나의 농구팀 — 화면 코드 (데이터는 data.js 의 Api 로만 주고받는다) */
 (function () {
   'use strict';
-  const VERSION = '0.9.2';
+  const VERSION = '0.9.3';
   const PRIVACY_URL = 'privacy.html';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -9,6 +9,16 @@
   const platform = cap && cap.getPlatform ? cap.getPlatform() : 'web';
   const isIOS = platform === 'ios' || /[?&]ios=1/.test(location.search);
   const U = Api.util;
+  /* ---------- 웹앱 (웹사이트에서 열었을 때만) ----------
+     홈 화면에 추가하면 앱처럼 열린다. 안드로이드 크롬은 설치 창을 띄울 수 있고, 아이폰은 사파리 공유 › 홈 화면에 추가 */
+  const WEB = platform === 'web' && /^https?:$/.test(location.protocol);
+  const standalone = () => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } };
+  let installEvt = null;
+  if (WEB) {
+    if ('serviceWorker' in navigator && location.protocol === 'https:') addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { /* 무시 */ }));
+    addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; if (S.route.page === 'me') render(); });
+    addEventListener('appinstalled', () => { installEvt = null; });
+  }
   const ROLE = { owner: '대표', admin: '임원', member: '팀원' };
   const can = (t, k) => !!(t && t.perms && t.perms.includes(k)); // 대표 = 모든 권한, 임원 = 대표가 준 권한
   const PROVIDER = { kakao: '카카오', google: 'Google', apple: 'Apple', nick: '아이디·비밀번호' };
@@ -1137,6 +1147,18 @@
   /* =========================================================
    *  내 정보
    * ========================================================= */
+  /* 웹사이트로 들어온 사람에게: 홈 화면에 추가하는 법 (이미 앱처럼 열었거나 설치 앱이면 안 보임) */
+  function installCard() {
+    if (!WEB || standalone()) return '';
+    const ua = navigator.userAgent || '';
+    const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    const how = installEvt ? '<button class="btn block" data-act="installWeb">홈 화면에 앱 추가</button>'
+      : ios ? '<p class="muted">사파리 아래쪽 <b>공유 버튼(□↑)</b> › <b>홈 화면에 추가</b>를 누르세요. (카카오톡 안에서 열었다면 먼저 오른쪽 아래 메뉴 › <b>다른 브라우저로 열기</b>)</p>'
+      : /Android/.test(ua) ? '<p class="muted">크롬 오른쪽 위 <b>⋮ 메뉴</b> › <b>홈 화면에 추가</b>(또는 <b>앱 설치</b>)를 누르세요.</p>'
+      : '<p class="muted">주소창 오른쪽의 <b>설치</b> 아이콘이나 브라우저 메뉴의 <b>앱 설치</b>로 바탕화면에 둘 수 있습니다.</p>';
+    return '<div class="card"><h2>' + I.ball + ' 홈 화면에 추가</h2><p class="muted">홈 화면에 추가하면 주소를 다시 찾지 않고 앱처럼 바로 열 수 있습니다.</p>' + how + '</div>';
+  }
+
   async function meHtml() {
     S.mems = await Api.myMemberships();
     const inq = await Api.myInquiries().catch(() => []);
@@ -1150,6 +1172,7 @@
       '<button class="btn line block mt12" data-act="navExplore">' + I.search + ' 팀 찾기 · 만들기</button></div>' +
       (inq.length ? '<div class="card"><h2>' + I.chat + ' 보낸 문의</h2><p class="muted">팀을 누르면 그 팀에 보낸 문의와 답장을 볼 수 있습니다.</p>' +
         inq.map((x) => '<button class="mem" data-act="openTeam" data-id="' + esc(x.teamId) + '"><div class="grow"><div class="nm">' + esc(x.teamName) + '</div><div class="ds">' + esc(x.sido || '') + ' · ' + fmtTime(x.at) + ' 보냄</div></div><span class="muted">›</span></button>').join('') + '</div>' : '') +
+      installCard() +
       '<div class="card"><h2>' + I.info + ' 앱 정보</h2><div class="mem"><span class="grow">버전</span><span class="muted">' + VERSION + (Api.mode === 'local' ? ' (체험판)' : '') + '</span></div>' +
       '<a class="mem" href="' + PRIVACY_URL + '" target="_blank" style="color:inherit;text-decoration:none"><span class="grow">개인정보처리방침</span><span class="muted">›</span></a>' +
       (Api.mode === 'local' ? '<button class="mem" data-act="resetDemo"><span class="grow">체험 데이터 처음으로 되돌리기</span><span class="muted">›</span></button>' : '') + '</div>' +
@@ -1164,6 +1187,7 @@
   const A = {
     back: () => { if (!back()) home(); },
     closeModal,
+    installWeb: async () => { const e = installEvt; if (!e) return; installEvt = null; try { e.prompt(); await e.userChoice; } catch (x) { /* 무시 */ } render(); },
     loginKakao: () => mockLogin('kakao'),
     loginApple: () => mockLogin('apple'),
     loginGoogle: () => mockLogin('google'),
