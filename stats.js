@@ -11,6 +11,7 @@
   const N = KEYS.length;
   const PT = N;            // 팀 합계·adv 배열에서 득점 칸
   const DAYS = 5;          // 선수마다 '본인이 참석한 최근 5일'
+  const MONTHS = 3;        // 최근 3개월 안의 기록만 (코모도 웹 11-27). 그 이전 날짜는 5일을 못 채워도 넣지 않는다
   const PER = 4;           // 평균은 '4게임 기준' (1게임 평균 × 4)
 
   /* 표에 보이는 열 순서 (파생 열 포함) */
@@ -107,12 +108,20 @@
     return ymd(d);
   }
 
+  /* 기간 시작일 'yyyy-MM-dd' (오늘에서 MONTHS 개월 전) */
+  function fromDate() {
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    d.setMonth(d.getMonth() - MONTHS);
+    return ymd(d);
+  }
+
   /* 선수 기록 목록. members 를 주면 지금 팀의 정회원만 (게스트·휴식회원·나간 사람 제외).
+     최근 MONTHS 개월 안의 기록만 쓰고, 그 안에 기록이 없는 선수는 목록에서 뺀다.
      prev = 지난 일요일까지의 기록으로 같은 방식 집계 (▲ 비교 · '좋아진 점'용) */
   function summary(games, members) {
     const mem = {}; (members || []).forEach((m) => { mem[m.userId] = m; });
-    const by = {};
-    rows(games).forEach((r) => { if (!r.guest) (by[r.key] || (by[r.key] = [])).push(r); });
+    const by = {}, from = fromDate();
+    rows(games).forEach((r) => { if (!r.guest && r.date >= from) (by[r.key] || (by[r.key] = [])).push(r); });
     const prevTo = lastSunday();
     const list = [];
     Object.keys(by).forEach((k) => {
@@ -127,11 +136,12 @@
     });
     return list;
   }
-  /* 선수 한 명의 게임별 기록 (최근 날짜부터) + 전체 합계 + 최근 5일 */
+  /* 선수 한 명의 게임별 기록 (최근 날짜부터) + 전체 합계 + 최근 5일 (최근 MONTHS 개월 안에서) */
   function player(games, key) {
     const rs = rows(games).filter((r) => r.key === key)
       .sort((a, b) => b.date.localeCompare(a.date) || a.no - b.no);
-    return { rows: rs, all: aggregate(rs), recent: aggregate(recent(rs, DAYS)) };
+    const from = fromDate();
+    return { rows: rs, all: aggregate(rs), recent: aggregate(recent(rs.filter((r) => r.date >= from), DAYS)) };
   }
 
   /* 날짜별 보기: 그 날 뛴 사람(게스트 포함)의 합계와, 게임·팀별 기록지 */
@@ -423,7 +433,8 @@
 
   /* =========================================================
    *  실력 점수 (팀 편성 '실력 균형 배정'용)
-   *  실력 점수 = 효율 50% + 승률 25% + 수비 25% (50 이 전체 평균, 10 이 표준편차)
+   *  실력 점수 = 득점 40% + 효율 20% + 승률 20% + 수비 20% (50 이 전체 평균, 10 이 표준편차)
+   *  득점 = 1게임 평균 득점 (코모도 웹 11-25: 많이 넣는 선수가 성공률 감점에 묻혀 약하게 나와 따로 넣음)
    *  효율 = 1게임 평균 (득점 + 리바운드 + 어시스트 + 스틸 + 블록 − 놓친 야투 − 놓친 자유투 − 턴오버)
    *  수비 = 스틸+블록 비율(STK%) 과 수비 효율(DRtg, 낮을수록 좋음) 의 평균
    *  게임 수가 적은 선수는 전체 평균 쪽으로 당겨 쓴다(3게임 가중).
@@ -447,6 +458,7 @@
       const miss = (t[IDX.p2a] - t[IDX.p2m]) + (t[IDX.p3a] - t[IDX.p3m]) + (t[IDX.fta] - t[IDX.ftm]);
       return ((p.pts || 0) + t[IDX.reb] + t[IDX.ast] + t[IDX.stl] + t[IDX.blk] - miss - t[IDX.tov]) / p.games;
     }));
+    const zP = z(ps.map((p) => (p.pts || 0) / p.games));
     // 승률은 경기 수가 적으면 5할 쪽으로 당긴다
     const zW = z(ps.map((p) => {
       const n = (p.wins || 0) + (p.losses || 0) + (p.draws || 0);
@@ -455,7 +467,7 @@
     const zS = z(ps.map((p) => avVal(p, col('stk'))));
     const zD = z(ps.map((p) => { const v = avVal(p, col('drtg')); return v == null ? null : -v; }));
     ps.forEach((p, i) => {
-      const c = 0.5 * zE[i] + 0.25 * zW[i] + 0.25 * (zS[i] + zD[i]) / 2;
+      const c = 0.4 * zP[i] + 0.2 * zE[i] + 0.2 * zW[i] + 0.2 * (zS[i] + zD[i]) / 2;
       map[p.key] = 50 + 10 * c * p.games / (p.games + SKILL_K);
     });
     const vals = Object.values(map);
@@ -464,6 +476,6 @@
     return { map, mean, std: sd > 1e-9 ? sd : 1 };
   }
 
-  window.Stats = { skillMap, day, dates, rawVal, teamMaxes, vec, KEYS, IDX, VIEW, DAYS, PER, isNeg, highlightable, summary, player, colVal, topN, thresholds, winRate, winLabel, trend,
+  window.Stats = { skillMap, day, dates, rawVal, teamMaxes, vec, KEYS, IDX, VIEW, DAYS, MONTHS, PER, isNeg, highlightable, summary, player, colVal, topN, thresholds, winRate, winLabel, trend,
     AV_COLS, avVal, avTxt, avTop, evals };
 })();

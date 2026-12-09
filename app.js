@@ -1,7 +1,7 @@
 /* 나의 농구팀 — 화면 코드 (데이터는 data.js 의 Api 로만 주고받는다) */
 (function () {
   'use strict';
-  const VERSION = '0.9.1';
+  const VERSION = '0.9.2';
   const PRIVACY_URL = 'privacy.html';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -730,12 +730,14 @@
   }
   /* ----- 팀 나누기 (코모도 웹페이지와 같은 규칙) -----
      같은 팀 조건으로 묶인 선수는 한 덩어리로, 다른 팀 조건은 어긴 수가 가장 적은 배정을 고른다.
-     bySkill: 기록 있는 선수끼리 팀 평균 실력·포지션별 실력·포지션 수가 고르게 되도록 맞바꿔 가며 찾고,
-     기록 없는 선수·게스트는 실력 계산에서 빼고 마지막에 인원 적은 팀으로 넣는다. */
+     포지션이 먼저: 팀끼리 같은 포지션 인원 차이는 1명까지만 (센터는 대체가 안 되므로 가장 먼저 지킴, 웹 11-25).
+     bySkill: 그 안에서 팀 평균 실력·포지션별 실력이 고르게 되도록 맞바꿔 가며 찾는다.
+     기록 없는 선수·게스트도 처음부터 함께 배정하고(포지션 맞춤), 팀 평균 실력 계산에서만 뺀다. */
   const TG_SKILL_TOL = 1.5;      // 가장 고른 배정과 이 점수 이내면 '사실상 같은 배정'으로 보고 그중 무작위로 고른다 → 누를 때마다 조합이 달라진다
   const TG_POS_SKILL_W = 3;      // 포지션별 실력 고르게 나누기의 비중
   const TG_SKILL_GAP_WARN = 1;   // 팀 평균 실력 차이가 이 점수를 넘으면 (강한 팀)·(약한 팀) 표시
   const TG_POS = ['가드', '포워드', '센터'];
+  const TG_POS_HARD_W = { '가드': 1, '포워드': 1, '센터': 10 }; // 포지션 인원 차이 벌점 비중 (센터 우선)
   const shuffled = (list) => { const v = list.slice(); for (let i = v.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const x = v[i]; v[i] = v[j]; v[j] = x; } return v; };
   function buildTeamsEx(players, n, opt) {
     const sk = opt.sk, bySkill = !!opt.bySkill;
@@ -748,20 +750,23 @@
     same.forEach((mem) => { for (let i = 1; i < mem.length; i++) parent[find(mem[0])] = find(mem[i]); });
     const gm = {}; players.forEach((p) => { const r = find(p.key); (gm[r] || (gm[r] = [])).push(p); });
     const groups = Object.values(gm);
-    let singles = groups.filter((g) => g.length === 1).map((g) => g[0]);
+    const singles = groups.filter((g) => g.length === 1).map((g) => g[0]);
     const multi = groups.filter((g) => g.length > 1);
     const has = (p) => !!sk && sk.map[p.key] != null;
     const z = (p) => (sk.map[p.key] - sk.mean) / sk.std;
-    // 실력 균형: 실력 점수가 없는 선수는 먼저 빼 둔다 (조건에 걸린 선수는 그대로 함께 배정)
-    const inDiff = {}; diff.forEach((mem) => mem.forEach((k) => { inDiff[k] = 1; }));
-    const deferred = bySkill ? singles.filter((p) => !has(p) && !inDiff[p.key]) : [];
-    if (deferred.length) singles = singles.filter((p) => deferred.indexOf(p) < 0);
 
     const spread = (v) => { const a = v.reduce((x, y) => x + y, 0) / v.length; return v.reduce((s, x) => s + (x - a) * (x - a), 0); };
+    // 포지션 벌점 (실력보다 먼저 지키는 조건): 팀끼리 같은 포지션 인원 차이가 2명 이상이면 벌점, 센터는 10배
+    const posPenalty = (teams) => TG_POS.reduce((s, pos) => {
+      const c = teams.map((t) => t.filter((m) => m.position === pos).length);
+      const over = Math.max(...c) - Math.min(...c) - 1;
+      return s + (over > 0 ? over * TG_POS_HARD_W[pos] : 0);
+    }, 0);
     const balance = (teams) => TG_POS.reduce((s, pos) => s + spread(teams.map((t) => t.filter((m) => m.position === pos).length)), 0); // 포지션 수
     const skill = (teams) => (!bySkill ? 0
       : 300 * spread(teams.map((t) => { const r = t.filter(has); return r.length ? r.reduce((s, m) => s + z(m), 0) / r.length : 0; })) + // 팀 평균 실력
-        TG_POS_SKILL_W * TG_POS.reduce((s, pos) => s + spread(teams.map((t) => t.reduce((x, m) => x + (m.position === pos && has(m) ? z(m) : 0), 0))), 0)); // 포지션별 실력
+        TG_POS_SKILL_W * TG_POS.reduce((s, pos) => s + spread(teams.map((t) => t.reduce((x, m) => x + (m.position === pos && has(m) ? z(m) : 0), 0))), 0) + // 포지션별 실력
+        spread(teams.map((t) => t.filter((m) => !has(m)).length))); // 기록 없는 선수도 팀마다 고르게 (가볍게)
     const score = (teams) => balance(teams) + skill(teams);
     const violations = (teams) => diff.filter((mem) => {
       const idx = mem.map((k) => teams.findIndex((t) => t.some((m) => m.key === k))).filter((i) => i >= 0);
@@ -777,9 +782,11 @@
     }
     // 묶이지 않은 선수끼리 팀을 맞바꿔 보며 더 고른 배정을 찾는다 (팀 인원 수는 그대로). stop 을 주면 그만큼 좋아진 순간 멈춘다
     const free = {}; singles.forEach((p) => { free[p.key] = 1; });
-    function improve(teams, stopV, stopS) {
-      let bv = violations(teams), bs = score(teams);
-      const done = () => stopS != null && bv <= stopV && bs <= stopS;
+    // 비교 순서: 다른 팀 조건 위반 → 포지션 벌점(센터 우선) → 실력·포지션 분산 점수
+    const better = (v, p, s, bv, bp, bs) => v < bv || (v === bv && (p < bp || (p === bp && s < bs - 1e-9)));
+    function improve(teams, stopV, stopP, stopS) {
+      let bv = violations(teams), bp = posPenalty(teams), bs = score(teams);
+      const done = () => stopS != null && bv <= stopV && bp <= stopP && bs <= stopS;
       for (let pass = 0; pass < 60 && !done(); pass++) {
         let improved = false;
         const pairs = [];
@@ -789,29 +796,24 @@
           const x = teams[a][i], y = teams[b][j];
           if (!free[x.key] || !free[y.key]) continue;
           teams[a][i] = y; teams[b][j] = x;
-          const v = violations(teams), s = score(teams);
-          if (v < bv || (v === bv && s < bs - 1e-9)) { bv = v; bs = s; improved = true; if (done()) break; }
+          const v = violations(teams), p = posPenalty(teams), s = score(teams);
+          if (better(v, p, s, bv, bp, bs)) { bv = v; bp = p; bs = s; improved = true; if (done()) break; }
           else { teams[a][i] = x; teams[b][j] = y; }
         }
         if (!improved) break;
       }
-      return { teams, v: bv, s: bs };
+      return { teams, v: bv, p: bp, s: bs };
     }
     let best = null;
-    const consider = (r) => { if (!best || r.v < best.v || (r.v === best.v && r.s < best.s)) best = { teams: r.teams.map((t) => t.slice()), v: r.v, s: r.s }; };
+    const consider = (r) => { if (!best || better(r.v, r.p, r.s, best.v, best.p, best.s)) best = { teams: r.teams.map((t) => t.slice()), v: r.v, p: r.p, s: r.s }; };
     if (!bySkill) {
-      for (let k = 0; k < 80; k++) { const teams = once(); consider({ teams, v: violations(teams), s: score(teams) }); if (best.v === 0 && best.s === 0) break; }
+      for (let k = 0; k < 80; k++) { const teams = once(); consider({ teams, v: violations(teams), p: posPenalty(teams), s: score(teams) }); if (best.v === 0 && best.p === 0 && best.s === 0) break; }
     } else {
+      // 1) 여러 번 시작해 가장 고른 배정의 점수를 찾고 2) 포지션은 그대로 지키며 실력 점수가 사실상 같은 배정 중 하나를 무작위로
       for (let k = 0; k < 40; k++) consider(improve(once()));
-      for (let k = 0; k < 30; k++) { const r = improve(once(), best.v, best.s + TG_SKILL_TOL); if (r.v <= best.v && r.s <= best.s + TG_SKILL_TOL) { best.teams = r.teams; break; } }
+      for (let k = 0; k < 30; k++) { const r = improve(once(), best.v, best.p, best.s + TG_SKILL_TOL); if (r.v <= best.v && r.p <= best.p && r.s <= best.s + TG_SKILL_TOL) { best.teams = r.teams; break; } }
     }
     const teams = best.teams;
-    shuffled(deferred).forEach((m) => {
-      const minN = Math.min(...teams.map((t) => t.length));
-      let pick = -1, pickScore = Infinity;
-      teams.forEach((t, i) => { if (t.length !== minN) return; t.push(m); const s = score(teams); t.pop(); if (s < pickScore - 1e-9) { pickScore = s; pick = i; } });
-      teams[pick].push(m);
-    });
     teams.forEach((t) => t.sort(byPos));
     return { teams, violations: best.v };
   }
@@ -843,14 +845,16 @@
   function tgSkillInfoHtml(tg) {
     if (!tg.skill) return '';
     return '<div class="tg-skill-info"><div class="hd">' + I.scale + ' 이렇게 나눴어요</div><ol>' +
-      '<li><b>실력 점수</b>: 각자 <b>본인이 참석한 최근 ' + Stats.DAYS + '일</b> 경기 기록으로 계산합니다. <b>50점 ≈ 기록 있는 팀원 전체 평균</b>입니다.</li>' +
-      '<li><b>점수 구성</b>: 효율 <b>50%</b> + 승률 <b>25%</b> + 수비 <b>25%</b>' +
-      '<details data-keep="tgsk"' + (psState().open.tgsk ? ' open' : '') + '><summary>' + I.book + ' 효율·승률·수비는 어떤 지표?</summary><ul>' +
+      '<li><b>포지션 먼저</b>: 팀끼리 가드·포워드·센터 인원 차이는 <b>1명까지만</b> (특히 <b>센터</b>는 가장 먼저 나눔). 그 안에서 팀 평균 실력을 맞춥니다.</li>' +
+      '<li><b>실력 점수</b>: 각자 <b>최근 ' + Stats.MONTHS + '개월 안에서 본인이 참석한 최근 ' + Stats.DAYS + '일</b> 경기 기록으로 계산합니다. <b>50점 ≈ 기록 있는 팀원 전체 평균</b>입니다.</li>' +
+      '<li><b>점수 구성</b>: 득점 <b>40%</b> + 효율 <b>20%</b> + 승률 <b>20%</b> + 수비 <b>20%</b>' +
+      '<details data-keep="tgsk"' + (psState().open.tgsk ? ' open' : '') + '><summary>' + I.book + ' 득점·효율·승률·수비는 어떤 지표?</summary><ul>' +
+      '<li><b>득점</b>: 1게임 평균 득점. <b>높을수록 좋음</b></li>' +
       '<li><b>효율</b>: 1게임 평균 (득점 + 리바운드 + 어시스트 + 스틸 + 블록 − 놓친 야투 − 놓친 자유투 − 턴오버). 많이 넣고 덜 놓치고 공을 덜 잃을수록 높습니다. <b>높을수록 좋음</b></li>' +
       '<li><b>승률</b>: 내가 뛴 게임에서 이긴 비율. <b>높을수록 좋음</b></li>' +
       '<li><b>수비</b>: 아래 두 가지를 반씩 봅니다.<br>· 스틸+블록 비율(STK%): 상대 공격 100번 중 내가 직접 끊거나 막은 비율. <b>높을수록 좋음</b><br>· 수비 효율(DRtg): 내가 뛴 게임에서 상대가 공격 100번에 낸 점수. <b>낮을수록 좋음</b></li>' +
       '</ul></details></li>' +
-      '<li>기록이 없는 팀원·게스트는 실력 계산에서 빼고, 인원이 적은 팀으로 넣습니다. 같은 팀·다른 팀 조건은 그대로 지킵니다.</li></ol></div>';
+      '<li>기록이 없는 팀원·게스트도 포지션에 맞춰 함께 나누고, 팀 평균 실력 계산에서만 뺍니다. 같은 팀·다른 팀 조건은 그대로 지킵니다.</li></ol></div>';
   }
   /* ----- 회원·게스트 추가 -----
      회원 탭: 이 날 참석 체크하지 않은 팀원을 골라 넣는다 (여러 명). 기본은 정회원만, 게스트·휴식회원은 이름을 검색하면 나온다
@@ -948,7 +952,7 @@
     const list = Stats.summary(games, t.members);
     S.psList = list;
     S.psEvals = t.isMember ? Stats.evals(list) : {}; // 선수 평가는 팀원에게만
-    if (!list.length) return '<div class="card"><p class="empty">기록이 없습니다.</p></div>';
+    if (!list.length) return '<div class="card"><p class="empty">최근 ' + Stats.MONTHS + '개월 안에 경기 기록이 없습니다.</p></div>';
     const byName = (a, b) => a.name.localeCompare(b.name, 'ko');
     const sv = psSortVal(st.sort);
     // 기본: 경기 수 많은 순 → 같으면 승률 높은 순 → 같으면 평균 득점순. 머리글을 누르면 그 항목이 높은 순
@@ -972,10 +976,11 @@
     const D = Stats.DAYS, P = Stats.PER;
     if (tab === 'av') return '<div class="card">' + avTableHtml(rows, 'sum', true) + '</div>';
     return '<div class="card">' +
-      '<p class="ps-note">선수마다 <b>본인이 참석한 최근 ' + D + '일</b>의 기록을 모아 <b>' + P + '게임 기준 평균</b>(1게임 평균 × ' + P + ')으로 계산합니다.</p>' +
+      '<p class="ps-note"><b>최근 ' + Stats.MONTHS + '개월</b> 안에서 선수마다 <b>본인이 참석한 최근 ' + D + '일</b>의 기록을 모아 <b>' + P + '게임 기준 평균</b>(1게임 평균 × ' + P + ')으로 계산합니다.</p>' +
       psDetails('note', '' + I.book + ' 표 보는 법', '<p class="ps-note">성공률·승률은 그대로입니다. <b>숫자 칸을 누르면 그 선수 줄이 노랗게 표시</b>됩니다. (다시 누르면 해제)<br>' +
         '<b>경기 수가 많은 순</b> → 같으면 <b>승률이 높은 순</b> → 같으면 <b>득점이 높은 순</b>으로 정렬되며, <b>표 머리글(항목)을 누르면 그 항목이 높은 순</b>으로 바뀝니다. (한 번 더 누르면 원래 순서)<br>' +
-        '참석일 수는 선수마다 다르며, 마지막 참석이 오래전이어도 그 선수가 참석한 최근 ' + D + '일로 계산합니다. <b>게스트·휴식회원은 이 목록에서 빠집니다.</b><br>' +
+        '참석일 수는 선수마다 다르며, <b>' + Stats.MONTHS + '개월 이전 기록은 넣지 않습니다</b>. (그 안의 참석이 ' + D + '일보다 적으면 있는 날만으로 계산) ' +
+        '최근 ' + Stats.MONTHS + '개월 안에 경기 기록이 없는 선수는 표에서 숨깁니다. <b>게스트·휴식회원은 이 목록에서 빠집니다.</b><br>' +
         '<span class="ps-top ps-key">초록색</span> = 해당 항목 상위 10% · <span class="ps-bad ps-key">빨간색</span> = 턴오버·반칙 상위 10% (시도 개수는 제외)<br>' +
         PS_ARW.up + ' = 지난 일요일까지의 평균보다 이번 주 기록이 반영된 평균이 오른 항목 · ' + PS_ARW.down + ' = 턴오버·반칙이 줄었을 때<br>' +
         '승률은 같은 게임의 상대 팀 득점과 비교해 계산합니다.</p>') +
@@ -1027,7 +1032,7 @@
       '<div><div class="ev-lb good">' + I.thumb + ' 강점</div>' + (li(e.good) || '<p class="ev-none">두드러진 항목 없음</p>') + '</div>' +
       '<div><div class="ev-lb bad">' + I.target + ' 보완점</div>' + (li(e.bad) || '<p class="ev-none">두드러진 항목 없음</p>') + '</div></div>' +
       (e.up && e.up.length ? '<div class="ev-lb up">' + I.trend + ' 지난주보다 좋아진 점</div>' + li(e.up) : '') +
-      '<p class="ev-foot">본인이 참석한 최근 ' + Stats.DAYS + '일 기록을 다른 선수들과 비교해 자동으로 만든 평가입니다. 팀원에게만 보입니다.</p></div>';
+      '<p class="ev-foot">최근 ' + Stats.MONTHS + '개월 안에서 본인이 참석한 최근 ' + Stats.DAYS + '일 기록을 다른 선수들과 비교해 자동으로 만든 평가입니다. 팀원에게만 보입니다.</p></div>';
   }
   /* ----- 관리 ----- */
   async function adminHtml(t) {
@@ -1443,7 +1448,7 @@
     vibrate(30); render();
     const noRec = bySkill ? players.filter((p) => sk.map[p.key] == null).length : 0;
     if (r.violations) toast('일부 다른 팀 조건을 만족하지 못했습니다', 'error');
-    else if (bySkill) toast('실력 균형 배정 완료' + (noRec ? ' · 기록 없는 ' + noRec + '명은 인원 적은 팀으로' : ''), 'success');
+    else if (bySkill) toast('실력 균형 배정 완료' + (noRec ? ' · 기록 없는 ' + noRec + '명은 실력 계산에서 빼고 포지션만 맞춤' : ''), 'success');
   }
   document.addEventListener('change', (e) => {
     if (e.target.id !== 'logoIn' || !e.target.files || !e.target.files[0]) return;
