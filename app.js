@@ -1,7 +1,7 @@
 /* 나의 농구팀 — 화면 코드 (데이터는 data.js 의 Api 로만 주고받는다) */
 (function () {
   'use strict';
-  const VERSION = '0.9.4';
+  const VERSION = '0.9.5';
   const PRIVACY_URL = 'privacy.html';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -197,7 +197,7 @@
     if (Api.mode === 'server') {
       const up = S.loginMode === 'up';
       return top + goTeamNote() + '<div class="box" style="text-align:left">' + (up ? '<h2 class="lg-hd">' + I.userPlus + ' 새로 가입</h2>' : '') +
-        '<label class="f" style="margin-top:0">아이디' + (up ? ' <span class="lg-hint">영문 소문자·숫자 4~20자</span>' : '') + '</label>' +
+        '<label class="f" style="margin-top:0">아이디' + (up ? ' <span class="lg-hint">영문 또는 영문+숫자 4~20자</span>' : '') + '</label>' +
         '<input class="in" id="lgId" maxlength="20" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="' + (up ? '예: hong77' : '') + '">' +
         '<label class="f">비밀번호 (4자 이상)</label><input class="in" id="lgPw" type="password" maxlength="40" autocomplete="' + (up ? 'new-password' : 'current-password') + '">' +
         (up ? '<label class="f">비밀번호 확인</label><input class="in" id="lgPw2" type="password" maxlength="40" autocomplete="new-password">' +
@@ -1266,7 +1266,7 @@
     loginMode: (el) => { S.loginMode = el.dataset.v; render(); setTimeout(() => $('#lgId') && $('#lgId').focus(), 30); },
     signupNick: async () => {
       const id = $('#lgId').value.trim().toLowerCase(), pw = $('#lgPw').value, name = $('#lgName').value.trim();
-      if (!/^[a-z0-9_]{4,20}$/.test(id)) { toast('아이디는 영문 소문자·숫자 4~20자로 정하세요', 'error'); $('#lgId').focus(); return; }
+      if (!/^(?=.*[a-z])[a-z0-9]{4,20}$/.test(id)) { toast('아이디는 영문 또는 영문+숫자 4~20자로 정하세요 (한글·기호 안 됨)', 'error'); $('#lgId').focus(); return; }
       if (pw.length < 4) { toast('비밀번호는 4자 이상으로 정하세요', 'error'); return; }
       if (pw !== $('#lgPw2').value) { toast('비밀번호 확인이 맞지 않습니다', 'error'); return; }
       if (!name) { toast('이름(실명)을 입력하세요', 'error'); $('#lgName').focus(); return; }
