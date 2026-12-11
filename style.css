@@ -767,3 +767,19 @@ white-space:pre-wrap;line-height:22px;font-size:.84rem;color:#2b2f38}
   .rs-toolbar.wide+#rsTables .rs-tbl td.rs-cell{font-size:.92rem}
   .rs-toolbar.wide+#rsTables .rs-tbl td.rs-cell:hover{background:var(--green-light)}
 }
+
+/* ----- 운영자 메뉴 · 전체 공지 (0.9.4) ----- */
+.appbar .op-btn{background:var(--accent);border-color:var(--accent);color:#fff!important;margin-left:6px}
+.op-tiles{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.op-tile{background:var(--green-stripe);border-radius:12px;padding:12px 10px;display:flex;flex-direction:column;gap:2px}
+.op-tile b{font-size:1.5rem;color:var(--green)}
+.op-tile span{font-size:.78rem;color:var(--label)}
+@media (min-width:600px){.op-tiles{grid-template-columns:repeat(4,1fr)}}
+.op-row .nm{font-weight:800}
+.op-row .ds{font-size:.8rem;color:var(--label);margin-top:3px}
+.op-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.op-view{background:#fff6ec;border:1.5px solid var(--accent);border-radius:12px;padding:10px 12px;font-size:.84rem;margin-bottom:12px}
+.app-notice{position:relative;background:#fff8e1;border:1.5px solid #f2c14e;border-radius:12px;padding:10px 64px 10px 12px;margin-bottom:12px;font-size:.88rem}
+.app-notice .an-hd{display:flex;align-items:center;gap:4px;font-weight:800;margin-bottom:4px}
+.app-notice .an-hd svg{width:16px;height:16px}
+.app-notice .an-x{position:absolute;top:8px;right:8px;font-size:.78rem;font-weight:700;padding:5px 9px;border-radius:8px;background:#fff;border:1px solid #e5d3a0}

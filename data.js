@@ -112,7 +112,13 @@
   /* ---------- 권한 도우미 (서버의 행 단위 보안 규칙과 같은 기준) ---------- */
   const me = () => (db.session ? db.users[db.session] || null : null);
   const memOf = (teamId, userId) => db.memberships.find((m) => m.teamId === teamId && m.userId === userId) || null;
-  const myMem = (teamId) => { const u = me(); return u ? memOf(teamId, u.id) : null; };
+  /* 운영자(앱 전체 관리자): 서버(handler.js)가 계정 고유번호로 판별해 db.op 를 켠다. 앱(체험판)에서는 늘 꺼져 있다.
+     운영자는 소속이 아닌 팀도 '대표처럼' 볼 수 있다 (가짜 소속 opMem — db.memberships 에는 넣지 않으므로 저장되지 않는다).
+     그 팀에서 바꾸는 기능은 handler.js 가 OP_WRITES 만 허용한다. */
+  const isOp = () => !!(db.op && me());
+  const opMem = (teamId) => ({ teamId, userId: me().id, role: 'owner', status: 'active', joinedAt: 0, message: '', op: true, profile: { name: '운영자', memberType: '정회원', checks: {} } });
+  const isOpView = (teamId) => !!(isOp() && db.teams[teamId] && !memOf(teamId, me().id));
+  const myMem = (teamId) => { const u = me(); if (!u) return null; return memOf(teamId, u.id) || (isOpView(teamId) ? opMem(teamId) : null); };
   const isActive = (teamId) => { const m = myMem(teamId); return !!(m && m.status === 'active'); };
   // 대표 = 모든 권한. 임원(role 'admin') = 대표가 골라 준 권한(perms)만 (perms 가 없던 옛 관리자는 모든 권한)
   const PERM_KEYS = PERMS.map((p) => p[0]);
@@ -153,7 +159,7 @@
     util: { ymd, weekKey, dayView },
 
     /* ----- 로그인 (지금은 체험용 흉내. 실제는 카카오/애플 로그인 결과로 대체) ----- */
-    me: wrap(() => me()),
+    me: wrap(() => { const u = me(); return u && isOp() ? Object.assign({}, u, { op: true }) : u; }),
     demoAccounts: wrap(() => Object.values(db.users).map((u) => ({ id: u.id, nickname: u.nickname, provider: u.provider }))),
     login: wrap((provider, nickname) => {
       const nick = clean(nickname, 20);
@@ -217,7 +223,7 @@
         days: t.days.map(dayView),
         memberCount: activeMembers(teamId).length,
         my: m ? { status: m.status, role: m.role, profile: profileOut(m, true) } : null,
-        isMember: member, isAdmin: isAdmin(teamId), isOwner: isOwner(teamId), perms: permsOf(m),
+        isMember: member, isAdmin: isAdmin(teamId), isOwner: isOwner(teamId), perms: permsOf(m), opView: isOpView(teamId),
         // 다른 팀 사람에게는 공지·회비·선수등록을 내려주지 않는다
         notice: member ? (t.notice || '') : null,
         privacy: privacyOf(t),
@@ -279,6 +285,17 @@
       return true;
     }),
     deleteTeam: wrap((teamId) => { if (!isOwner(teamId)) throw new Error('대표만 팀을 삭제할 수 있습니다'); removeTeamData(teamId); save(); return true; }),
+    /* ----- 운영자 전용: 대표 바꾸기 (전 대표들은 모든 권한 임원으로) · 팀 삭제 ----- */
+    opSetOwner: wrap((teamId, userId) => {
+      if (!isOp()) throw new Error('운영자만 쓸 수 있습니다');
+      team(teamId);
+      const m = memOf(teamId, userId);
+      if (!m || m.status !== 'active') throw new Error('그 팀의 팀원에게만 대표를 맡길 수 있습니다');
+      db.memberships.filter((x) => x.teamId === teamId && x.role === 'owner' && x !== m).forEach((x) => { x.role = 'admin'; x.perms = PERM_KEYS.slice(); });
+      m.role = 'owner'; delete m.perms; save();
+      return true;
+    }),
+    opDeleteTeam: wrap((teamId) => { if (!isOp()) throw new Error('운영자만 쓸 수 있습니다'); team(teamId); removeTeamData(teamId); save(); return true; }),
 
     /* ----- 가입 신청·수락 ----- */
     requestJoin: wrap((teamId, profile, message) => {

@@ -1,7 +1,7 @@
 /* 나의 농구팀 — 화면 코드 (데이터는 data.js 의 Api 로만 주고받는다) */
 (function () {
   'use strict';
-  const VERSION = '0.9.3';
+  const VERSION = '0.9.4';
   const PRIVACY_URL = 'privacy.html';
   const $ = (s, r) => (r || document).querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -164,10 +164,14 @@
       else if (r.page === 'create') body = createHtml();
       else if (r.page === 'me') body = await meHtml();
       else if (r.page === 'team') body = await teamHtml();
+      else if (r.page === 'op') body = await opHtml();
     } catch (e) {
       body = barHtml('오류', true) + '<main><div class="card">' + esc(e.message) + '</div></main>';
     }
     if (seq !== renderSeq) return;
+    // 운영자: 어느 화면이든 상단 바에 '운영자' 버튼 · 모든 사용자: 전체 공지 띠
+    if (S.user && S.user.op && r.page !== 'op') body = body.replace('</header>', '<button class="ab-btn op-btn" data-act="goOp">운영자</button></header>');
+    body = body.replace('<main>', '<main>' + noticeBar());
     // 팀 화면은 그 팀 색으로 (관리 탭에서 고르는 중인 색이 있으면 그것으로 미리 보기). 다른 화면은 보던 색 그대로
     if (r.page === 'team' && S.team && S.team.id === r.teamId) applyTheme(r.tab === 'admin' && S.cache.themeDraft ? S.cache.themeDraft : S.team.theme);
     app.innerHTML = (Api.mode === 'local' ? '<div class="demo-bar">체험판 · 데이터는 이 기기 안에만 저장됩니다 (서버 연결 전)</div>' : '') + body + navHtml();
@@ -390,7 +394,7 @@
     }
     return teamBarHtml(t) +
       '<div class="tabs">' + tabs.map((x) => '<button class="tab ' + (x[0] === r.tab ? 'on' : '') + '" data-act="tab" data-v="' + x[0] + '">' + x[1] + (x[0] === 'admin' && (t.pendingCount || t.msgUnread) ? '<span class="dot">' + ((t.pendingCount || 0) + (t.msgUnread || 0)) + '</span>' : '') + '</button>').join('') + '</div>' +
-      '<main>' + body + '</main>';
+      '<main>' + (t.opView ? '<div class="op-view"><b>운영자 보기</b> · 이 팀 팀원이 아니어서 내용은 바꿀 수 없습니다. 대표 바꾸기·팀 삭제는 <b>운영자 메뉴 › 팀</b>에서 합니다.</div>' : '') + body + '</main>';
   }
 
   /* 팀 화면 상단 바. 로고 크기·위치·테두리·'상단 바를 로고 배경색으로'는 team.logoStyle (관리 탭에서 고르는 중이면 그 값으로 미리 보기) */
@@ -548,6 +552,7 @@
     // 접기·펼치기 상태 (팀을 바꾸면 처음 상태로)
     const ui = S.cache.attUi && S.cache.attUi.team === t.id ? S.cache.attUi : (S.cache.attUi = { team: t.id, notice: false, chat: false, sel: '', open: false, write: false });
     if (ui.sel && !t.days.some((d) => d.id === ui.sel)) ui.sel = '';
+    if (t.opView) return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) + '</div>'; // 운영자 보기: 내 참석 체크 칸은 없음
     return '<div class="att">' + noticeBoard(t, ui) + countCard(t, a, ui) + chatCard(t, a, ui) +
       '<div class="card ckf' + (ui.open ? ' open' : '') + (a.mine ? '' : ' todo') + '" id="ckf"><button class="ckf-hd" data-act="attFold"><span class="ckf-ic">' + I.check + '</span><span><span class="ckf-t">이번 주 참석 체크</span>' +
       (a.mine ? '<span class="ckf-s">제출함 · <b>' + esc(shortDays(t, a.mine.days)) + '</b> · 눌러서 수정</span>' : '<span class="ckf-s todo"><b>아직 안 했어요</b> · 눌러서 체크하기</span>') + '</span><span class="ckf-ar">▾</span></button>' +
@@ -1159,6 +1164,72 @@
     return '<div class="card"><h2>' + I.ball + ' 홈 화면에 추가</h2><p class="muted">홈 화면에 추가하면 주소를 다시 찾지 않고 앱처럼 바로 열 수 있습니다.</p>' + how + '</div>';
   }
 
+  /* =========================================================
+   *  운영자 메뉴 (2026-12-11) — 운영자 계정(서버가 판별, me().op)에만 상단 바에 '운영자' 버튼이 보인다
+   *  현황 · 팀(들어가기·대표 바꾸기·삭제) · 회원(잠금 풀기·이용 정지·강제 탈퇴) · 전체 공지
+   * ========================================================= */
+  const OP_TABS = [['stats', '현황'], ['teams', '팀'], ['users', '회원'], ['notice', '공지']];
+  const opState = () => S.cache.op || (S.cache.op = { q: '', data: {} });
+  async function opData(fn) { // 같은 목록은 30초 동안 다시 받지 않는다 (검색 글자를 칠 때마다 서버에 묻지 않게)
+    const o = opState(), c = o.data[fn];
+    if (c && Date.now() - c.t < 30000) return c.v;
+    const v = await Api.admin(fn);
+    o.data[fn] = { v, t: Date.now() };
+    return v;
+  }
+  const opDate = (v) => { if (!v) return '-'; const d = new Date(v); return d.getFullYear() + '.' + (d.getMonth() + 1) + '.' + d.getDate(); };
+  const opHit = (q, ...xs) => !q || xs.some((x) => String(x || '').toLowerCase().includes(q));
+  async function opHtml() {
+    const r = S.route; if (!OP_TABS.some((x) => x[0] === r.tab)) r.tab = 'stats';
+    const o = opState(), q = o.q.trim().toLowerCase();
+    const search = (ph) => '<input class="in" id="opQ" placeholder="' + ph + '" value="' + esc(o.q) + '" style="margin-bottom:12px">';
+    let body = '';
+    if (r.tab === 'stats') {
+      const s = await opData('stats');
+      const tile = (n, l) => '<div class="op-tile"><b>' + (n == null ? '-' : n) + '</b><span>' + l + '</span></div>';
+      body = '<div class="card"><h2>' + I.info + ' 전체 현황</h2><div class="op-tiles">' +
+        tile(s.accounts, '로그인 계정') + tile(s.usersToday, '오늘 가입') + tile(s.usersWeek, '이번 주 가입') + tile(s.teams, '팀') +
+        tile(s.teamsActiveWeek, '이번 주 참석 체크한 팀') + tile(s.attendWeek, '이번 주 참석 체크') + tile(s.games7d, '최근 7일 경기 기록') + tile(s.pending, '수락 대기 가입 신청') +
+        '</div><p class="muted mt8">사용자 ' + (s.users || 0) + '명 (로그인 없이 기록에만 있는 자리 계정 포함). 가입 수는 자리 계정도 셉니다.</p></div>';
+    } else if (r.tab === 'teams') {
+      const list = (await opData('teams')).filter((t) => opHit(q, t.name, t.sido, t.area, t.owner));
+      body = search('팀 이름·지역·대표 이름 검색') + (list.length ? list.slice(0, 300).map((t) => '<div class="card op-row"><div class="row" style="flex-wrap:wrap"><span class="nm">' + esc(t.name) + '</span><span class="chip gray">팀원 ' + (t.memberCount || 0) + '명</span></div>' +
+        '<div class="ds">' + esc(t.sido) + (t.area ? ' · ' + esc(t.area) : '') + ' · 대표 ' + esc(t.owner || '없음') + ' · 만든 날 ' + opDate(t.createdAt) + ' · 최근 변경 ' + opDate(t.updatedAt) + '</div>' +
+        '<div class="op-acts"><button class="btn sm" data-act="opEnter" data-id="' + esc(t.id) + '">들어가기</button><button class="btn line sm" data-act="opOwner" data-id="' + esc(t.id) + '">대표 바꾸기</button><button class="btn danger sm" data-act="opDelTeam" data-id="' + esc(t.id) + '" data-name="' + esc(t.name) + '">팀 삭제</button></div></div>').join('')
+        : '<div class="card"><p class="empty">팀이 없습니다.</p></div>');
+    } else if (r.tab === 'users') {
+      const all = await opData('users');
+      const list = all.filter((u) => opHit(q, u.name, u.loginId, ...u.teams.map((t) => t.teamName)));
+      const RL = { owner: '대표', admin: '임원', member: '팀원' };
+      body = search('이름·아이디·팀 이름 검색') + '<p class="muted" style="margin:-4px 0 10px">' + list.length + '명' + (list.length > 200 ? ' (앞 200명만 보임, 검색으로 좁히세요)' : '') + '</p>' +
+        list.slice(0, 200).map((u) => '<div class="card op-row"><div class="row" style="flex-wrap:wrap"><span class="nm">' + esc(u.name) + '</span>' +
+          (u.op ? '<span class="chip">운영자</span>' : '') + (u.suspended ? '<span class="chip warn">이용 정지</span>' : '') + (u.locked ? '<span class="chip orange">로그인 잠김</span>' : '') + (!u.hasAccount ? '<span class="chip gray">자리 계정</span>' : '') + '</div>' +
+          '<div class="ds">' + (u.hasAccount ? '아이디 ' + esc(u.loginId) : '로그인 없음 (기록에만 있는 이름)') + ' · 가입 ' + opDate(u.createdAt) + '</div>' +
+          (u.teams.length ? '<div class="ds">' + u.teams.map((t) => esc(t.teamName) + ' ' + (t.status === 'active' ? RL[t.role] || '' : '가입 대기')).join(' · ') + '</div>' : '') +
+          (u.op || !u.hasAccount ? '' : '<div class="op-acts">' + (u.locked ? '<button class="btn line sm" data-act="opUnlock" data-v="' + esc(u.loginId) + '">잠금 풀기</button>' : '') +
+            '<button class="btn ' + (u.suspended ? '' : 'gray ') + 'sm" data-act="opSuspend" data-id="' + esc(u.id) + '" data-on="' + (u.suspended ? '0' : '1') + '" data-name="' + esc(u.name) + '">' + (u.suspended ? '정지 풀기' : '이용 정지') + '</button>' +
+            '<button class="btn danger sm" data-act="opDelUser" data-id="' + esc(u.id) + '" data-name="' + esc(u.name) + '">강제 탈퇴</button></div>') + '</div>').join('');
+    } else {
+      const n = await Api.admin('getNotice');
+      body = '<div class="card"><h2>' + I.info + ' 전체 공지</h2><p class="muted">모든 사용자 화면 위에 띠로 보입니다. 각자 <b>닫기</b>를 누르면 그 공지는 다시 안 보이고, 새로 저장하면 다시 보입니다.</p>' +
+        '<textarea class="in mt8" id="opNotice" maxlength="500" style="min-height:120px" placeholder="예: 12월 20일 밤 11시~12시 서버 점검으로 앱을 쓸 수 없습니다.">' + esc(n ? n.body : '') + '</textarea>' +
+        (n ? '<p class="muted mt8">지금 공지 중 · ' + fmtTime(n.at) + ' 저장</p>' : '<p class="muted mt8">지금은 공지가 없습니다.</p>') +
+        '<button class="btn block mt12" data-act="opNoticeSave">공지 올리기</button>' + (n ? '<button class="btn gray block mt8" data-act="opNoticeOff">공지 내리기</button>' : '') + '</div>';
+    }
+    return barHtml('운영자 메뉴', S.stack.length > 0, '앱 전체 관리 · 운영자에게만 보입니다') +
+      '<div class="tabs">' + OP_TABS.map((x) => '<button class="tab ' + (x[0] === r.tab ? 'on' : '') + '" data-act="opTab" data-v="' + x[0] + '">' + x[1] + '</button>').join('') + '</div>' +
+      '<main>' + body + '</main>';
+  }
+  /* 전체 공지 띠: 닫은 공지(id)는 이 기기에서 다시 안 보인다 */
+  const NOTICE_KEY = 'myhoop.noticeSeen';
+  function noticeBar() {
+    const n = Api.appNotice ? Api.appNotice() : null;
+    if (!n || !n.body) return '';
+    let seen = ''; try { seen = localStorage.getItem(NOTICE_KEY) || ''; } catch (e) { /* 무시 */ }
+    if (seen === n.id) return '';
+    return '<div class="app-notice"><div class="an-hd">' + I.info + ' 공지</div><div class="an-body">' + esc(n.body).replace(/\n/g, '<br>') + '</div><button class="an-x" data-act="noticeClose" data-id="' + esc(n.id) + '">닫기</button></div>';
+  }
+
   async function meHtml() {
     S.mems = await Api.myMemberships();
     const inq = await Api.myInquiries().catch(() => []);
@@ -1253,6 +1324,53 @@
     navHome: () => home(),
     navExplore: () => go({ page: 'explore' }),
     navMe: () => go({ page: 'me' }),
+    noticeClose: (el) => { try { localStorage.setItem(NOTICE_KEY, el.dataset.id); } catch (e) { /* 무시 */ } const b = el.closest('.app-notice'); if (b) b.remove(); },
+    /* ----- 운영자 메뉴 ----- */
+    goOp: () => go({ page: 'op', tab: 'stats' }),
+    opTab: (el) => { S.route.tab = el.dataset.v; opState().q = ''; render(); window.scrollTo(0, 0); },
+    opEnter: (el) => go({ page: 'team', teamId: el.dataset.id, tab: '' }),
+    opOwner: async (el) => {
+      const id = el.dataset.id, t = await run(Api.getTeam(id));
+      const ms = (t.members || []).filter((m) => m.role !== 'owner');
+      if (!ms.length) { toast('대표를 맡길 다른 팀원이 없습니다', 'error'); return; }
+      const bg = modal('<h3>대표 바꾸기 · ' + esc(t.name) + '</h3><p class="muted">새 대표를 고르세요. 지금 대표는 모든 권한을 가진 임원이 됩니다.</p><div class="pick" id="opPick">' +
+        ms.map((m) => '<button data-u="' + esc(m.userId) + '" data-n="' + esc(m.name) + '">' + esc(m.name) + ' <small>' + (ROLE[m.role] || '') + '</small></button>').join('') + '</div><div class="acts"><button class="btn gray" data-x="0">취소</button></div>');
+      bg.querySelector('[data-x="0"]').onclick = closeModal;
+      bg.querySelectorAll('#opPick button').forEach((b) => (b.onclick = async () => {
+        closeModal();
+        if (!(await confirmBox('대표 바꾸기', '<b>' + esc(t.name) + '</b>의 대표를 <b>' + esc(b.dataset.n) + '</b> 님으로 바꿀까요?', '바꾸기'))) return;
+        await run(Api.opSetOwner(id, b.dataset.u), '대표를 바꿨습니다');
+        opState().data = {}; render();
+      }));
+    },
+    opDelTeam: async (el) => {
+      if (!(await confirmBox('팀 삭제', '<b>' + esc(el.dataset.name) + '</b> 팀과 팀의 참석·경기 기록·공지가 모두 지워집니다. 되돌릴 수 없습니다.', '삭제', true))) return;
+      await run(Api.opDeleteTeam(el.dataset.id), '팀을 삭제했습니다');
+      opState().data = {}; render();
+    },
+    opUnlock: async (el) => { await run(Api.admin('unlock', el.dataset.v), '로그인 잠금을 풀었습니다'); opState().data = {}; render(); },
+    opSuspend: async (el) => {
+      const on = el.dataset.on === '1';
+      if (!(await confirmBox(on ? '이용 정지' : '정지 풀기', on ? '<b>' + esc(el.dataset.name) + '</b> 님을 정지하면 바로 로그아웃되고 다시 로그인할 수 없습니다. 팀 소속·기록은 그대로 남습니다.' : '<b>' + esc(el.dataset.name) + '</b> 님이 다시 로그인할 수 있게 됩니다.', on ? '정지' : '풀기', on))) return;
+      await run(Api.admin('suspend', el.dataset.id, on), on ? '이용을 정지했습니다' : '정지를 풀었습니다');
+      opState().data = {}; render();
+    },
+    opDelUser: async (el) => {
+      if (!(await confirmBox('강제 탈퇴', '<b>' + esc(el.dataset.name) + '</b> 님의 계정을 지웁니다. 스스로 탈퇴한 것과 같게 소속·참석 기록이 지워지고, 경기 기록의 이름은 \'탈퇴 회원\'이 됩니다. 대표였다면 다음 임원·팀원이 대표가 되고, 혼자인 팀은 지워집니다. 되돌릴 수 없습니다.', '탈퇴시키기', true))) return;
+      await run(Api.admin('deleteUser', el.dataset.id), '탈퇴 처리했습니다');
+      opState().data = {}; render();
+    },
+    opNoticeSave: async () => {
+      const b = $('#opNotice').value.trim();
+      if (!b) { toast('공지 내용을 입력하세요', 'error'); return; }
+      await run(Api.admin('setNotice', b), '공지를 올렸습니다');
+      render();
+    },
+    opNoticeOff: async () => {
+      if (!(await confirmBox('공지 내리기', '모든 사용자 화면에서 공지를 내릴까요?', '내리기'))) return;
+      await run(Api.admin('setNotice', ''), '공지를 내렸습니다');
+      render();
+    },
     goCreate: () => { S.cache.newDays = null; S.cache.logo = undefined; go({ page: 'create' }); },
     logoClear: () => { S.cache.logo = ''; const p = $('#logoPrev'); if (p) p.innerHTML = '<span class="muted">없음</span>'; const cb = $('#logoCropBtn'); if (cb) cb.hidden = true; logoPreview(); },
     logoCrop: () => { // 이번에 고른 원본이 있으면 원본으로, 없으면 지금 로고로 다시 조정
@@ -1535,6 +1653,10 @@
     if (e.target.id === 'exQ') {
       clearTimeout(qTimer);
       qTimer = setTimeout(async () => { S.cache.ex.q = e.target.value; const pos = e.target.selectionStart; await render(); const q = $('#exQ'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 250);
+    }
+    if (e.target.id === 'opQ') { // 운영자 메뉴 검색 (목록은 30초 동안 다시 받지 않으므로 화면만 다시 그린다)
+      clearTimeout(qTimer);
+      qTimer = setTimeout(async () => { opState().q = e.target.value; const pos = e.target.selectionStart; await render(); const q = $('#opQ'); if (q) { q.focus(); q.setSelectionRange(pos, pos); } }, 250);
     }
   });
   function afterRender() {

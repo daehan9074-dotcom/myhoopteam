@@ -17,7 +17,8 @@
   const BUNDLE_HOME = ['me', 'myMemberships'];
   const WRITES = ['setPrimary', 'createTeam', 'updateTeam', 'deleteTeam', 'requestJoin', 'cancelJoin', 'leaveTeam', 'decideJoin', 'updateMember', 'transferOwner', 'removeMember',
     'submitAttendance', 'resetWeek', 'addPost', 'deletePost', 'addComment', 'deleteComment', 'saveGame', 'deleteGame', 'saveLineup', 'saveVideo',
-    'sendMessage', 'replyMessage', 'readMessage', 'deleteMessage'];
+    'sendMessage', 'replyMessage', 'readMessage', 'deleteMessage', 'opSetOwner', 'opDeleteTeam'];
+  let notice = null;     // 전체 공지 (운영자가 쓴 것, 묶음마다 함께 온다)
 
   let auth = null;
   try { auth = JSON.parse(localStorage.getItem(AUTH_KEY) || 'null'); } catch (e) { /* 저장소 막힘 */ }
@@ -52,6 +53,7 @@
   function signOut() { auth = null; cache = {}; stamp = {}; rev = {}; team = ''; try { localStorage.removeItem(AUTH_KEY); } catch (e) { /* 무시 */ } }
   function takeBundle(j, t) {
     if (!j || !j.bundle) return;
+    if ('notice' in j) notice = j.notice || null;
     Object.keys(j.bundle).forEach((k) => { cache[k] = j.bundle[k]; });
     if (t && j.gamesRev != null) rev[t] = j.gamesRev;
     const now = Date.now();
@@ -107,6 +109,14 @@
   Api.logout = async () => { signOut(); return true; };
   Api.deleteAccount = async () => { await post({ op: 'call', fn: 'deleteAccount', args: [] }); signOut(); return true; };
   Api.demoAccounts = async () => [];
+  Api.appNotice = () => clone(notice);
+  /* 운영자 메뉴: 서버가 계정으로 운영자인지 다시 확인한다. 바꾸는 기능 뒤에는 묶음을 모두 새로 받는다 */
+  Api.admin = async (fn, ...args) => {
+    const j = await post({ op: 'admin', fn, args });
+    if (!/^(stats|teams|users|getNotice)$/.test(fn)) Api.refresh();
+    if (fn === 'setNotice' || fn === 'getNotice') notice = j.v || null;
+    return clone(j.v);
+  };
   Api.resetDemo = async () => { throw new Error('서버에 연결된 앱에서는 쓸 수 없습니다'); };
   /* 받은 지 ms 가 지난 묶음은 다음에 읽을 때 서버에서 새로 받게 한다 (ms 를 안 주면 모두) */
   Api.refresh = (ms) => {
